@@ -4,7 +4,7 @@ This file is the handoff for upgrading the project at `/home/dan/github/emdash-p
 
 ## Package changes
 
-- `@emdash-cms/sandbox-workerd`: `0.9.1` → `0.9.8` (`0.9.1` → `0.9.8` in the `default` pnpm catalog)
+- `@emdash-cms/sandbox-workerd`: `0.9.8` → `0.9.10` (`0.9.8` → `0.9.10` in the `default` pnpm catalog)
 
 The updater changed pnpm catalog entries in `pnpm-workspace.yaml`. The new versions apply to every workspace package that uses those catalog entries.
 
@@ -14,90 +14,36 @@ These are the complete authored major, minor, and patch entries crossed by the d
 
 ### Change 1
 
-Applies to: `@emdash-cms/sandbox-workerd@0.9.8` (patch)  
-Source: [#4799](https://github.com/emdash-cms/emdash/pull/4799)
+Applies to: `@emdash-cms/sandbox-workerd@0.9.10` (patch)  
+Source: [#5302](https://github.com/emdash-cms/emdash/pull/5302)
 
-Fixes production workerd sandboxes outliving their Node.js host and holding plugin ports open. On Linux and macOS, sandboxes now stop when the host exits, including after SIGKILL when `/bin/sh` is available. SIGTERM and SIGINT preserve the host's default exit when no application handler is registered. With `/bin/sh` available, application handlers can drain plugin requests without sandbox resources holding the host open. On shell-less POSIX hosts, sandboxes stop immediately on either signal to avoid orphaning workerd if an application handler re-raises it; host SIGKILL cleanup remains unavailable.
-  
-  Cleanup also works when Node.js runs as PID 1, such as in Docker containers.
+Fixes the Node.js workerd sandbox so a sandboxed plugin that fails to start no longer stops every other sandboxed plugin from running. When the shared workerd process cannot start, the runner starts each plugin on its own to find the ones that fail, leaves those out, and starts the rest. Hooks and routes of a plugin that was left out fail with `SandboxUnavailableError`, and the server log names the plugin. The runner tries it again the next time a sandboxed plugin is installed, updated, enabled or removed, or when the server restarts.
 
 ### Change 2
 
-Applies to: `@emdash-cms/sandbox-workerd@0.9.8` (patch)  
-Source: [#4911](https://github.com/emdash-cms/emdash/pull/4911)
+Applies to: `@emdash-cms/sandbox-workerd@0.9.9` (patch)  
+Source: [#5158](https://github.com/emdash-cms/emdash/pull/5158)
 
-Caches EmDash image files for one year on sites with a compatible route-cache provider, such as `cacheCloudflare()`. Original files from `/_emdash/api/media/file/` and eligible resized variants from `/_image` share the tag `emdash:media:<storageKey>`. Replacing an image, or deleting one whose stored file is removed, purges that tag. Deletes from the admin media library and media picker, the MCP `media_delete` tool and `ctx.media.delete()` in plugin routes are covered, subject to the [purge limitations](https://docs.emdashcms.com/deployment/route-caching/#media-files).
+Fixes links into the public site on sites that set Astro's `base` (for example `/blog`). These links now include the base instead of 404ing:
   
-  Astro's `memoryCache()` does not receive automatic media cache entries at any response size; page caching is unaffected. Other providers must preserve distinct source URLs and transform options in their cache keys and support conditional requests. Audio, video, partial responses and original-file URLs with query strings are not stored. Variants are eligible only when their `href` is a plain EmDash media path or that path prefixed with the request's origin, without a nested query or fragment.
+  - Preview links from the admin and the preview URL API, when they come from the collection's URL pattern or the default `/{collection}/{id}` path. A `pathPattern` in the request or `EMDASH_PREVIEW_PATH_PATTERN` is still used exactly as given.
+  - Menu items that point to content, taxonomy terms, and collection archives. Custom menu URLs are unchanged.
+  - The admin's View Site, Live View, View published, and calendar View live links.
+  - Links you insert with the editor's link picker from now on. Links already saved in your content keep their old paths.
+  - URLs returned by the plugin content API's `getPublicUrl()`, for trusted and sandboxed plugins.
   
-  Automatic variant caching and query normalization apply only to Astro's stock sharp service on Node and `@astrojs/cloudflare/image-service-workerd` on Cloudflare. With these services, `/_image` URLs for EmDash media redirect with a `301` when their outer query contains unknown or repeated parameters, uses a different parameter order or encodes values differently. This also applies without a cache provider. Stock-service URLs built by `<Image>` and `getImage()` are unaffected. Custom image services retain their existing handling and parameters without these redirects or automatic variant caching.
+  If you worked around this, remove the workaround after upgrading, or the base will appear twice:
+  
+  - A base written into a collection's URL pattern.
+  - A template that puts the base in front of `item.url` from `getMenu()`.
+  - A plugin that adds the base to what `getPublicUrl()` returns.
 
 ### Change 3
 
-Applies to: `@emdash-cms/sandbox-workerd@0.9.8` (patch)  
-Source: [#4800](https://github.com/emdash-cms/emdash/pull/4800)
+Applies to: `@emdash-cms/sandbox-workerd@0.9.9` (patch)  
+Source: [#5086](https://github.com/emdash-cms/emdash/pull/5086)
 
-Fixes `wallTimeMs` timeouts leaving runaway Node.js sandboxed plugin invocations executing after their callers fail. After a timeout, the runner probes the affected plugin's listener for up to 500 ms and force-stops and restarts workerd if the listener is unresponsive or the invocation remains unsettled for one additional `wallTimeMs` interval. This stops yielding loops and slow I/O that later enters a CPU loop, while responsive handlers that settle within the grace period leave other plugins' calls running. Restarts interrupt all in-flight plugin calls and reset their in-memory state because plugins share the process.
-
-### Change 4
-
-Applies to: `@emdash-cms/sandbox-workerd@0.9.7` (patch)  
-Source: [#4668](https://github.com/emdash-cms/emdash/pull/4668)
-
-Fixes `ctx.content.delete()` in sandboxed plugins, on Cloudflare and with `@emdash-cms/sandbox-workerd`, so it moves entries to Trash as the admin does. Sites with an `objectCache` no longer keep serving the trashed entry from the cache, and the entry's `updated_at` and `_rev` no longer change.
-
-### Change 5
-
-Applies to: `@emdash-cms/sandbox-workerd@0.9.7` (patch)  
-Source: [#4712](https://github.com/emdash-cms/emdash/pull/4712)
-
-Raises the default sandbox subrequest allowance from 10 to 30 per invocation, allowing plugins to make more settings, storage, and HTTP bridge calls before reaching the budget. On Cloudflare, 30 bridge calls is the maximum permitted by the platform's Worker-invocation cap. The Node.js workerd runner uses the same default value but does not enforce subrequest limits.
-  
-  CPU and wall-time limits are unchanged, and existing explicit `limits.subrequests` overrides still apply. No configuration changes are required.
-  
-  To retain the previous ceiling, supply a custom runner module through `emdash({ sandboxRunner: ... })`. Its exported `createSandboxRunner` factory must pass `limits: { subrequests: 10 }` in the `SandboxOptions` supplied to `CloudflareSandboxRunner` or `createSandboxRunner` from `@emdash-cms/cloudflare/sandbox`. These are runtime-only APIs; neither `sandbox()` nor `emdash()` accepts a direct `limits` option. See the [custom runner example](https://docs.emdashcms.com/deployment/plugin-sandbox/#custom-resource-limits).
-
-### Change 6
-
-Applies to: `@emdash-cms/sandbox-workerd@0.9.7` (patch)  
-Source: [#4358](https://github.com/emdash-cms/emdash/pull/4358)
-
-Fixes config-declared sandboxed plugins, including those running with `sandbox: false`, skipping `plugin:install` and `plugin:activate` on first boot. These hooks now run for plugins without a recorded state, including on the first start after upgrading, so activation hooks can set up recurring tasks without an admin disable/re-enable cycle.
-  
-  If a sandbox stops before setup finishes, `plugin:install` can run again on the next boot. Make install hooks safe to repeat when settings or plugin data already exist.
-  
-  `createPluginRuntimeTestHost()` also runs install → activate when creating a host, before test fixtures are added. A failure in the plugin's own lifecycle hook disables it in the test host, so later actions will not invoke its hooks. Tests that explicitly call `actions.plugin.activate()` should account for the initial activation.
-  
-  #### What should I do?
-  
-  Make install hooks set only missing values. If a plugin hook failed, fix the hook and re-enable the plugin from the Plugins page to run `plugin:activate` again.
-
-### Change 7
-
-Applies to: `@emdash-cms/sandbox-workerd@0.9.7` (patch)  
-Source: [#4665](https://github.com/emdash-cms/emdash/pull/4665)
-
-Fixes sandboxed plugins failing to start when multiple EmDash sites run on the same host. Plugin listeners now use operating-system-assigned ports instead of a fixed port range, with no configuration needed. Failed starts respect restart backoff. Once the retry budget is exhausted, restart the server or install or update a plugin to retry sandboxed plugins. Startup failures report sandbox unavailability to callers while workerd's diagnostics appear in the server log.
-
-### Change 8
-
-Applies to: `@emdash-cms/sandbox-workerd@0.9.7` (patch)  
-Source: [#4277](https://github.com/emdash-cms/emdash/pull/4277)
-
-Fixes `ctx.kv` values disappearing when a plugin with the same ID moves between `plugins: []` and `sandboxed: []`. **This storage migration requires a coordinated upgrade; it cannot be deployed as a rolling upgrade.**
-  
-  Both sandbox runners share the in-process KV store. A database migration copies existing non-`settings:` sandbox values and revisions without overwriting in-process values, warns about conflicting plugin IDs and keys, and retains the original sandbox rows for recovery. Uninstalling a marketplace or registry plugin with data deletion removes its shared KV values and settings; failed-install rollback preserves existing data, including partial writes made by an installation hook before it fails. Plugin-test KV fixtures and inspection use the shared store; use the settings inspection API for `settings:` keys.
-  
-  #### What should I do?
-  
-  1. Back up the database.
-  2. Stop all application instances and plugin jobs that write to it.
-  3. Upgrade `emdash` and your sandbox runner together, then build the site without starting it.
-  4. Run `pnpm emdash migrate` against the reviewed database target.
-  5. Resolve conflicting KV copies before plugins can write again.
-  6. Start or deploy the upgraded site.
-  
-  Do not rely on default `auto` migrations for this upgrade: they start plugins immediately after migrating, leaving no conflict-review window. Mixed package versions are not automatically rejected. See the [plugin upgrade guide](https://docs.emdashcms.com/plugins/upgrading-sites/#plugin-kv-storage-when-changing-execution-mode) for target selection, recovery queries, and rollback instructions. Downgrading packages alone hides post-upgrade KV writes; restoring the pre-upgrade database backup discards all site changes made since it was taken.
+Fixes the Node.js sandbox runner creating its temporary `emdash-workerd-*` directory and generated plugin wrapper files with the default permissions, which let other accounts on the same host read them. The directory is now accessible only to the user running the site. No configuration changes are required.
 
 ## Agent skills
 
@@ -111,7 +57,7 @@ Use the refreshed `upgrading-emdash` skill for this work order. If the skills co
 
 ## Core database migrations
 
-Installed EmDash changed from `1.6.0` to `1.6.0`.
+Installed EmDash changed from `1.7.1` to `1.7.1`.
 
 No core migrations were added by this upgrade.
 
